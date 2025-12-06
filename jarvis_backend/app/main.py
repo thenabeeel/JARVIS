@@ -59,15 +59,20 @@ def handle_command(req: CommandRequest):
         )
 
     # 💬 If it's a normal chat, just reply instead of automating
+        # 💬 If it's a normal chat, delegate to the chat endpoint (Gemini)
     if plan.intent == "chat":
-        chat_text = plan.arguments.get("response", "I'm here to help you automate things!")
+        chat_res = chat_endpoint(req)
         return CommandResponse(
-            message=chat_text,
+            message=chat_res.get("message", "I'm here to help you automate things!"),
             platform=target_platform,
             actions=["reply"],
             blocked=False,
             reason=None,
-        )
+    )
+
+
+
+        
 
     # 🧰 Otherwise → generate and execute automation script
     gen_info = generate_script(plan, target_platform)

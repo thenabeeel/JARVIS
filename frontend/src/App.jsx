@@ -6,7 +6,7 @@ import React, {
 } from "react";
 import "./index.css";
 
-const BASE_URL = "https://liftable-actionable-joeann.ngrok-free.dev";
+const BASE_URL = "http://127.0.0.1:8000";
 const ENDPOINTS = {
   "/command": `${BASE_URL}/command`,
   "/chat": `${BASE_URL}/chat`,
@@ -19,19 +19,47 @@ const automationPhrases = [
 
 const sendToBackend = async (endpointKey, text) => {
   const url = ENDPOINTS[endpointKey] || ENDPOINTS["/chat"];
+
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } catch (err) {
-    console.error("Backend error:", err);
-    return { text: "Connection to automation core failed. Check backend." };
+
+    // If backend itself failed (500/404/422 etc.)
+    if (!res.ok) {
+      const errText = await res.text();
+      console.error("Backend HTTP error:", res.status, errText);
+      return {
+        text: `Backend HTTP error ${res.status}: ${errText || "no body"}`,
+        raw: null,
+      };
+    }
+
+    // Try to parse JSON
+    const data = await res.json();
+    console.log("Raw backend response from", url, "=>", data);
+
+    // 🔥 Normalize: support many shapes (your backend uses "message")
+    const primaryText =
+      (typeof data === "string" && data) ||
+      data.text ||
+      data.message || // ⬅ your FastAPI returns this
+      data.result ||
+      data.spoken_response;
+
+    return { text: primaryText, raw: data };
+  } catch (error) {
+    console.error("Fetch / JSON error:", error);
+    return {
+      text: "Connection to automation core failed. Check if backend is running.",
+      raw: null,
+    };
   }
 };
+
+
 
 const speak = (text) => {
   if ("speechSynthesis" in window) {
@@ -150,24 +178,37 @@ const App = () => {
     setMessages((prev) => [...prev, { sender: "JARVIS", text }]);
 
   const handleUserText = async (rawText) => {
-    const trimmed = rawText.trim();
-    if (!trimmed) return;
+  const trimmed = rawText.trim();
+  if (!trimmed) return;
 
-    addUser(trimmed);
+  // Show user bubble
+  addUser(trimmed);
 
-    const normalized = trimmed.toLowerCase();
-    const endpointKey = automationPhrases.includes(normalized)
-      ? "/command"
-      : "/chat";
+  const normalized = trimmed.toLowerCase();
+  const endpointKey = automationPhrases.includes(normalized)
+    ? "/command"
+    : "/chat";
 
-    const res = await sendToBackend(endpointKey, trimmed);
-    if (res && res.text) {
-      addJarvis(res.text);
-      speak(res.text);
-    } else {
-      addJarvis("I received an empty response from the backend.");
-    }
-  };
+  const result = await sendToBackend(endpointKey, trimmed);
+
+  let replyText = result?.text;
+
+  // If we still didn't get something, show raw JSON so we can debug
+  if (!replyText) {
+    replyText =
+      "Backend responded in an unexpected format:\n" +
+      JSON.stringify(result?.raw, null, 2);
+  }
+
+  // Show Jarvis bubble + voice + sound (if you wired sounds)
+  if (typeof playSound === "function" && replyRef?.current) {
+    playSound(replyRef);
+  }
+  addJarvis(replyText);
+  speak(replyText);
+};
+
+
 
   const handleSend = () => {
     if (!input.trim()) return;
